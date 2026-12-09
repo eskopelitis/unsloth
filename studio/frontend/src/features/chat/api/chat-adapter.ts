@@ -479,6 +479,11 @@ import {
   validateModel,
 } from "./chat-api";
 import {
+  generativeUiIsEnabled,
+  generativeUiModeInstruction,
+} from "../utils/generative-ui-request";
+import { GENERATIVE_UI_TOOL_NAME } from "@/features/generative-ui";
+import {
   type AgentsMdRecord,
   agentsMdEditCount,
   composeChatInstructions,
@@ -2348,8 +2353,13 @@ export async function buildLocalTokenCountHistory(
     globalSystemPrompt: resolveGlobalSystemPrompt(clock),
     systemPrompt: safeSystemPrompt,
   });
-  if (combinedSystemPrompt) {
-    prependSystemPrompt(outboundMessages, combinedSystemPrompt);
+  const systemPromptWithGenerativeUi = generativeUiIsEnabled()
+    ? [combinedSystemPrompt, generativeUiModeInstruction()]
+        .filter(Boolean)
+        .join("\n\n")
+    : combinedSystemPrompt;
+  if (systemPromptWithGenerativeUi) {
+    prependSystemPrompt(outboundMessages, systemPromptWithGenerativeUi);
   }
 
   return {
@@ -2422,6 +2432,7 @@ export async function buildLocalTokenCountExtras(
     residentCheckpoint,
   } = state;
   const codeToolsEnabled = codeToolsOn(state);
+  const generativeUiOn = generativeUiIsEnabled();
   // Explicit false, as the completion sends: omitting it lets the launcher default tools on.
   // The completion always sends thread_id; the server dates a thread's prompt from it.
   const threadField = {
@@ -2476,7 +2487,8 @@ export async function buildLocalTokenCountExtras(
     browserTools.length === 0 &&
     computerTools.length === 0 &&
     localMediaTools.length === 0 &&
-    skillTools.length === 0
+    skillTools.length === 0 &&
+    !generativeUiOn
   ) {
     // Explicit false since the server defaults tools on; --enable-tools still outranks it.
     return {
@@ -2507,6 +2519,7 @@ export async function buildLocalTokenCountExtras(
       ...browserTools,
       ...computerTools,
       ...localMediaTools,
+      ...(generativeUiOn ? [GENERATIVE_UI_TOOL_NAME] : []),
     ],
     mcp_enabled: mcpEnabledForChat,
     ...(sessionId ? { session_id: sessionId } : {}),
@@ -5450,6 +5463,7 @@ export function createOpenAIStreamAdapter(
         ragAutoInjectMinScore,
       } = runtime;
       const codeToolsEnabled = codeToolsOn(runtime);
+      const generativeUiOn = generativeUiIsEnabled();
       if (
         deepResearchArmed &&
         !supportsTools &&
@@ -5787,8 +5801,13 @@ export function createOpenAIStreamAdapter(
         readThreadRecord,
         { agentsMd: true },
       );
-      if (combinedSystemPrompt) {
-        prependSystemPrompt(outboundMessages, combinedSystemPrompt);
+      const systemPromptWithGenerativeUi = generativeUiIsEnabled()
+        ? [combinedSystemPrompt, generativeUiModeInstruction()]
+            .filter(Boolean)
+            .join("\n\n")
+        : combinedSystemPrompt;
+      if (systemPromptWithGenerativeUi) {
+        prependSystemPrompt(outboundMessages, systemPromptWithGenerativeUi);
       }
       let disabledToolGuard: string | null = null;
       const disabledToolGuardProviderType = externalProvider?.providerType;
@@ -7217,7 +7236,8 @@ export function createOpenAIStreamAdapter(
                 localMediaTools.length > 0 ||
                 // Armed research needs Studio's loop: deep_research is appended past every tool filter, but
                 // only for a request that asked for the loop at all.
-                deepResearchArmed)
+                deepResearchArmed ||
+                generativeUiOn)
                 ? {
                     enable_tools: true,
                     enabled_tools: [
@@ -7230,6 +7250,7 @@ export function createOpenAIStreamAdapter(
                       ...browserTools,
                       ...computerTools,
                       ...localMediaTools,
+                      ...(generativeUiOn ? [GENERATIVE_UI_TOOL_NAME] : []),
                       // Hosted tools with no local stand-in; their pills stay lit regardless, so listing only local
                       // names dropped Images/Fetch whenever another tool selected this branch. Search is excluded
                       // (Unsloth runs it above); Code rides along only when it resolved to the provider's sandbox.
@@ -7461,6 +7482,7 @@ export function createOpenAIStreamAdapter(
                 skillTools.length > 0 ||
                 stepwiseTools ||
                 localMediaTools.length > 0 ||
+                generativeUiOn ||
                 deepResearchArmed)
               ? {
                   enable_tools: true,
@@ -7477,6 +7499,7 @@ export function createOpenAIStreamAdapter(
                     ...browserTools,
                     ...computerTools,
                     ...localMediaTools,
+                    ...(generativeUiOn ? [GENERATIVE_UI_TOOL_NAME] : []),
                   ],
                   mcp_enabled: mcpEnabledForChat,
                   ...(ragEnabled || projectRagEnabled

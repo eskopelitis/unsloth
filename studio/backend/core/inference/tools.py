@@ -7049,6 +7049,8 @@ _ALWAYS_SAFE_TOOLS = frozenset(
         "deep_research",
         "mcp_tool_search",
         "view_image",
+        # Declarative only: the frontend renders an allow-listed component library.
+        "render_openui",
         # Gated in the chat tab instead, which knows what each ref on the live page is: submits,
         # purchases, sign-ins and new sites ask there, in every permission mode.
         *BROWSER_TOOL_NAMES,
@@ -14127,6 +14129,41 @@ RENDER_HTML_TOOL = {
     },
 }
 
+# The component guide is generated from the frontend's allow-listed OpenUI
+# library (`npm run gen:openui`), so the prompt and the renderer cannot drift.
+try:
+    from .openui_prompt import OPENUI_TOOL_INSTRUCTIONS as _OPENUI_TOOL_INSTRUCTIONS
+except Exception:  # noqa: BLE001 -- a missing generated file must not break every tool
+    _OPENUI_TOOL_INSTRUCTIONS = ""
+
+_OPENUI_MAX_CHARS = 120_000
+
+RENDER_OPENUI_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "render_openui",
+        "description": (
+            "Render an interactive Generative UI directly in the chat: charts, tables, "
+            "metric cards, progress bars, calculators, dashboards and forms. Pass a "
+            "complete OpenUI Lang program in ui, without markdown fences. Write any "
+            "normal explanation as Markdown in the assistant message around this call; "
+            "never put OpenUI Lang in assistant text. Call it at most once per response."
+            + (f"\n\n{_OPENUI_TOOL_INSTRUCTIONS}" if _OPENUI_TOOL_INSTRUCTIONS else "")
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "ui": {
+                    "type": "string",
+                    "maxLength": _OPENUI_MAX_CHARS,
+                    "description": "A complete OpenUI Lang program.",
+                },
+            },
+            "required": ["ui"],
+        },
+    },
+}
+
 # Duplicated so the registry never imports the RAG stack.
 SEARCH_KNOWLEDGE_BASE_TOOL = {
     "type": "function",
@@ -14253,6 +14290,7 @@ ALL_TOOLS = [
     EDIT_FILE_TOOL,
     VIEW_IMAGE_TOOL,
     RENDER_HTML_TOOL,
+    RENDER_OPENUI_TOOL,
     SEARCH_KNOWLEDGE_BASE_TOOL,
     SEARCH_CONVERSATION_TOOL,
 ]
@@ -15464,6 +15502,22 @@ def _render_html_result(arguments: dict) -> str:
     )
 
 
+def _render_openui_result(arguments: dict) -> str:
+    ui = arguments.get("ui")
+    if not isinstance(ui, str) or not ui.strip():
+        return "Error: render_openui requires a non-empty ui string."
+    if len(ui) > _OPENUI_MAX_CHARS:
+        return (
+            f"Error: render_openui ui is too large ({len(ui)} > {_OPENUI_MAX_CHARS} "
+            "characters). Generate a smaller interface."
+        )
+    return (
+        "Rendered OpenUI interface. Do not call render_openui again in this response "
+        "unless the user asks for changes. For a later user request for a new "
+        "interface, call render_openui once."
+    )
+
+
 def execute_tool(
     name: str,
     arguments: dict,
@@ -15634,6 +15688,8 @@ def execute_tool(
         )
     if name == "render_html":
         return _fit_result_to_room(_render_html_result(arguments), name)
+    if name == "render_openui":
+        return _fit_result_to_room(_render_openui_result(arguments), name)
     if name == MCP_TOOL_SEARCH_NAME:
         return _fit_result_to_room(_mcp_tool_search(arguments), name)
     if name.startswith(MCP_TOOL_PREFIX):
